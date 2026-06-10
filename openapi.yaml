@@ -1,0 +1,747 @@
+openapi: 3.0.3
+info:
+  title: Team Access Control API
+  description: |
+    Multi-tenant IAM-style backend with JWT refresh rotation, RBAC permissions,
+    invitations, session management, audit logs, and Redis-backed rate limiting.
+  version: 0.1.0
+
+servers:
+  - url: http://localhost:3000
+    description: Local development
+
+tags:
+  - name: Health
+    description: Service health checks
+  - name: Auth
+    description: Signup, login, token refresh, and session bootstrap
+  - name: Organizations
+    description: Organization and membership management
+  - name: Invitations
+    description: Team invitation flow
+  - name: Sessions
+    description: Active session listing and revocation
+  - name: Audit
+    description: Organization audit history
+  - name: Dev
+    description: Development-only routes (not for production clients)
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token from signup, login, or refresh
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, code]
+          properties:
+            message:
+              type: string
+            code:
+              type: string
+              enum:
+                - VALIDATION_ERROR
+                - BAD_REQUEST
+                - NOT_FOUND
+                - CONFLICT
+                - INVALID_CREDENTIALS
+                - UNAUTHORIZED
+                - FORBIDDEN
+                - TOO_MANY_REQUESTS
+                - INTERNAL_ERROR
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+
+    AuthTokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          description: Short-lived JWT access token
+        refreshToken:
+          type: string
+          description: Opaque refresh token (store securely; rotated on refresh)
+
+    SignupRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: alice@example.com
+        password:
+          type: string
+          minLength: 8
+          example: password123
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: alice@example.com
+        password:
+          type: string
+          example: password123
+
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          example: tnSu3ZqGpxuRXSPX8WOVP2LJPKbaowWdwo5Vsih-ysM
+
+    LogoutRequest:
+      $ref: "#/components/schemas/RefreshRequest"
+
+    AuthSuccessResponse:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+
+    MeResponse:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+
+    CreateOrgRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          example: Acme Corp
+
+    Organization:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        ownerId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateOrgResponse:
+      type: object
+      properties:
+        org:
+          $ref: "#/components/schemas/Organization"
+
+    Role:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          enum: [owner, admin, member, viewer]
+
+    Membership:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        orgId:
+          type: string
+          format: uuid
+        roleId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/User"
+        role:
+          $ref: "#/components/schemas/Role"
+
+    MembershipsResponse:
+      type: object
+      properties:
+        memberships:
+          type: array
+          items:
+            $ref: "#/components/schemas/Membership"
+
+    TestPermissionResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          example: true
+        membership:
+          type: object
+          properties:
+            userId:
+              type: string
+              format: uuid
+            orgId:
+              type: string
+              format: uuid
+            roleId:
+              type: string
+              format: uuid
+            roleName:
+              type: string
+
+    CreateInvitationRequest:
+      type: object
+      required: [email, roleId]
+      properties:
+        email:
+          type: string
+          format: email
+          example: teammate@example.com
+        roleId:
+          type: string
+          format: uuid
+          description: Role UUID from seeded roles (admin, member, viewer)
+
+    InvitationSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+
+    CreateInvitationResponse:
+      type: object
+      properties:
+        invitation:
+          $ref: "#/components/schemas/InvitationSummary"
+        token:
+          type: string
+          description: |
+            MVP only — raw invite token returned in API response because email
+            delivery is not implemented. Production should send via email only.
+
+    AcceptInvitationRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          example: hy0vKfKajk6Kf7VOab_KBlfwFP03fpGrY2Jc-vk6lRI
+
+    AcceptInvitationResponse:
+      type: object
+      properties:
+        membership:
+          $ref: "#/components/schemas/Membership"
+
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    SessionsResponse:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        orgId:
+          type: string
+          format: uuid
+          nullable: true
+        action:
+          type: string
+          example: invitation.created
+        targetType:
+          type: string
+        targetId:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        actor:
+          $ref: "#/components/schemas/User"
+
+    AuditLogsResponse:
+      type: object
+      properties:
+        auditLogs:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLogEntry"
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      description: Returns service availability status.
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: ok
+
+  /auth/signup:
+    post:
+      tags: [Auth]
+      summary: Register a new user
+      description: Creates a user account and returns JWT access + refresh tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccessResponse"
+        "409":
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  message: An account with this email already exists
+                  code: CONFLICT
+        "429":
+          description: Rate limit exceeded (5 requests per 15 minutes per IP)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in
+      description: |
+        Validates credentials and returns tokens. Wrong password and unknown email
+        return the same generic error to prevent user enumeration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccessResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  message: Invalid email or password
+                  code: INVALID_CREDENTIALS
+        "429":
+          description: Rate limit exceeded (5 requests per 15 minutes per IP)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh token
+      description: |
+        Issues a new access + refresh token pair and revokes the previous refresh
+        token with reason ROTATED. Reuse of a ROTATED token triggers global session
+        revocation (theft response).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Tokens rotated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSuccessResponse"
+        "401":
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  message: Invalid or expired refresh token
+                  code: UNAUTHORIZED
+        "429":
+          description: Rate limit exceeded (20 requests per 15 minutes per IP)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out
+      description: Revokes the session associated with the refresh token (LOGOUT reason).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRequest"
+      responses:
+        "204":
+          description: Session revoked (idempotent)
+        "401":
+          description: Not authenticated (invalid body validation only)
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current user
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Current authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+        "401":
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /orgs:
+    post:
+      tags: [Organizations]
+      summary: Create organization
+      description: Creates an organization and adds the caller as owner.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrgRequest"
+      responses:
+        "201":
+          description: Organization created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateOrgResponse"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /orgs/{orgId}/memberships:
+    get:
+      tags: [Organizations]
+      summary: List organization members
+      description: Requires `users.read` permission.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Membership list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembershipsResponse"
+        "403":
+          description: Not a member or insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  message: Insufficient permissions
+                  code: FORBIDDEN
+
+  /orgs/{orgId}/test-permission:
+    get:
+      tags: [Dev]
+      summary: "[Dev only] Test projects.write permission"
+      description: |
+        **Development-only route** — not intended for production clients.
+        Returns 200 when the caller has `projects.write` on the organization.
+        Used to verify RBAC guards during development and testing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Permission granted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestPermissionResponse"
+        "403":
+          description: Not a member or missing projects.write
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /orgs/{orgId}/invitations:
+    post:
+      tags: [Invitations]
+      summary: Invite a teammate
+      description: |
+        Creates a pending invitation. Requires `users.invite`.
+        MVP returns the raw token in the response (no email delivery).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInvitationRequest"
+      responses:
+        "201":
+          description: Invitation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateInvitationResponse"
+        "409":
+          description: Pending invitation already exists for this email
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /invitations/accept:
+    post:
+      tags: [Invitations]
+      summary: Accept an invitation
+      description: |
+        Accepts an invitation token. The authenticated user's email must match
+        the invitation email. Creates a membership and marks the invite accepted.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptInvitationRequest"
+      responses:
+        "200":
+          description: Invitation accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcceptInvitationResponse"
+        "400":
+          description: Invalid token, expired invite, or email mismatch
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Already a member of the organization
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /sessions:
+    get:
+      tags: [Sessions]
+      summary: List active sessions
+      description: Returns only the caller's non-revoked, unexpired sessions.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionsResponse"
+
+  /sessions/{sessionId}:
+    delete:
+      tags: [Sessions]
+      summary: Revoke a session
+      description: |
+        Revokes one of the caller's sessions. Returns 404 if the session does not
+        exist or belongs to another user (same response to avoid leaking IDs).
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Session revoked (idempotent if already revoked)
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /orgs/{orgId}/audit-logs:
+    get:
+      tags: [Audit]
+      summary: List organization audit logs
+      description: Requires `users.read`. Paginated, newest first.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: orgId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Audit log entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogsResponse"
+        "403":
+          description: Insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"

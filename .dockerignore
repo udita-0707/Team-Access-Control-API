@@ -1,0 +1,29 @@
+# Dependencies
+node_modules
+dist
+
+# Secrets and local env
+.env
+.env.*
+!.env.test
+
+# Git and editor
+.git
+.gitignore
+.cursor
+
+# Tests and dev tooling
+tests
+coverage
+jest.config.js
+tsconfig.test.json
+
+# Local infrastructure (Railway provides managed Postgres/Redis)
+docker-compose.yml
+
+# Docs not needed in the image
+*.md
+
+# OS / misc
+.DS_Store
+npm-debug.log*
