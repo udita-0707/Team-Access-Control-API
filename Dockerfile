@@ -38,17 +38,12 @@ COPY prisma.config.ts ./
 COPY prisma ./prisma
 COPY openapi.yaml ./
 
-<<<<<<< HEAD
-# Production deps only; prisma CLI is required for `migrate deploy` at container boot
-RUN npm ci --omit=dev \
-  && npm install prisma@7.8.0 --no-save
-=======
 # Production deps only; prisma CLI is required for `migrate deploy` at container boot.
 # Inline placeholder scoped to this RUN only — real DATABASE_URL comes from Railway at container start.
 RUN DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder" \
     npm ci --omit=dev \
     && npm install prisma@7.8.0 --no-save
->>>>>>> 0e0a541 (Team access control API — full MVP with Railway deploy prep)
+
 
 COPY --from=builder /app/dist ./dist
 
