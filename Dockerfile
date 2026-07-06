@@ -10,14 +10,12 @@ COPY package.json package-lock.json ./
 COPY prisma ./prisma
 COPY prisma.config.ts ./
 
-<<<<<<< HEAD
-=======
+
 # prisma.config.ts requires DATABASE_URL at config load; Railway only injects it at runtime.
 # generate does not connect to the DB — a placeholder is safe for build-time postinstall/generate.
 ARG DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder"
 ENV DATABASE_URL=$DATABASE_URL
 
->>>>>>> 0e0a541 (Team access control API — full MVP with Railway deploy prep)
 RUN npm ci
 
 COPY tsconfig.json ./
